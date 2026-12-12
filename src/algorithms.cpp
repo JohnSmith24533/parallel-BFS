@@ -4,6 +4,7 @@
 const std::vector<Algorithm> ALGORITHMS = {
     {"serial", bfs_serial, false},       // V0
     {"omp", bfs_omp, true},              // V1
+    {"local", bfs_local, true},          // V2
 };
 
 const Algorithm& find_algorithm(const std::string& name) {
