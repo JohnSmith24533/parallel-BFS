@@ -6,7 +6,7 @@ G500     := third_party/graph500
 CPPFLAGS += -Iinclude -I$(G500)
 
 HDR := $(wildcard include/*.hpp)
-LIB := $(addprefix build/,generator.o csr.o bfs_serial.o bfs_omp.o bfs_local.o algorithms.o validation.o \
+LIB := $(addprefix build/,generator.o csr.o bfs_serial.o bfs_omp.o bfs_local.o bfs_edge.o algorithms.o validation.o \
          g500_graph_generator.o g500_make_graph.o g500_splittable_mrg.o g500_utils.o)
 
 all: bfs test_validation
