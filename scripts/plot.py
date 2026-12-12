@@ -197,7 +197,7 @@ def scheduling():
         ax.grid(axis="x", visible=False)
         ax.set_title(GRAPHS[g])
     axes[0].set_ylabel("GTEPS (harmonic mean)")
-    axes[2].legend(fontsize=10, loc="upper right")
+    axes[0].legend(fontsize=10, loc="upper left", bbox_to_anchor=(0, -.14), ncol=3)
     fig.suptitle("OpenMP schedule, scale 22, 40 threads")
     save(fig, "T5_scheduling")
 
