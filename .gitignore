@@ -1,0 +1,5 @@
+build/
+/bfs
+/test_validation
+/results/*
+!/results/.gitkeep

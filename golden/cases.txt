@@ -1,0 +1,14 @@
+kron 8 16
+kron 10 64
+kron 14 64
+kron 16 64
+kron 18 32
+kron 20 16
+er 10 64
+er 16 64
+er 20 16
+grid 10 64
+grid 13 32
+grid 16 16
+star 16 8
+path 10 16
