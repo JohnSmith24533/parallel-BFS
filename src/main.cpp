@@ -1,12 +1,8 @@
 #include "benchmark.hpp"
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
-#include <map>
 #include <omp.h>
-#include <sstream>
 #include <stdexcept>
 
 static const char* USAGE =
@@ -33,39 +29,6 @@ static void parse_schedule(const std::string& s, Options& o) {
     else if (kind == "guided") o.sched = omp_sched_guided;
     else throw std::invalid_argument("unknown schedule: " + s);
     o.chunk = comma == std::string::npos ? 0 : std::stoi(s.substr(comma + 1));
-}
-
-using GoldenMap = std::map<std::string, Summary>;
-
-static std::string golden_key(const GraphSpec& s, vid_t root) {
-    std::ostringstream o;
-    o << kind_name(s.kind) << ' ' << s.scale << ' ' << s.edgefactor << ' ' << root;
-    return o.str();
-}
-
-static GoldenMap load_golden(const std::string& path) {
-    std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot open " + path);
-    GoldenMap m;
-    std::string line;
-    while (std::getline(in, line)) {
-        if (line.empty() || line[0] == '#') continue;
-        std::istringstream f(line);
-        std::string kind, scale, ef, root;
-        Summary s;
-        if (!(f >> kind >> scale >> ef >> root >> s.reached >> s.depth >> s.edges >> s.hash))
-            throw std::runtime_error("bad golden row: " + line);
-        m[kind + ' ' + scale + ' ' + ef + ' ' + root] = s;
-    }
-    return m;
-}
-
-static std::ofstream open_csv(const std::string& path, const char* header) {
-    const bool fresh = !std::ifstream(path).good();
-    std::ofstream f(path, std::ios::app);
-    if (!f) throw std::runtime_error("cannot write " + path);
-    if (fresh) f << header << '\n';
-    return f;
 }
 
 static void print_info(const GraphSpec& s, const CSR& g) {
@@ -144,7 +107,7 @@ static int run(int argc, char** argv) {
     GoldenMap gold;
     if (!golden.empty()) gold = load_golden(golden);
     std::ofstream fcsv, flev;
-    if (!csv.empty()) fcsv = open_csv(csv, "tag,algo,graph,scale,edgefactor,threads,root,seconds,edges,reached,depth");
+    if (!csv.empty()) fcsv = open_csv(csv, "tag,algo,graph,scale,edgefactor,threads,root,seconds,edges,reached,depth,wall_seconds");
     if (!levels.empty()) flev = open_csv(levels, "tag,algo,graph,scale,threads,root,level,direction,frontier,edges_examined,seconds,edge_imbalance,time_imbalance");
 
     auto timed_run = [&](const Algorithm& a, vid_t root, vid_t* parent, Trace* tr) {
@@ -153,9 +116,9 @@ static int run(int argc, char** argv) {
         { __asm__ volatile("" ::: "memory"); }  // resize the thread pool before the clock starts
         const double t0 = now();
         a.run(g, root, parent, opt, tr);
-        const double sec = now() - t0;
+        const double wall = now() - t0;
         omp_set_num_threads(build_threads);
-        return sec;
+        return std::pair{a.device_seconds ? *a.device_seconds : wall, wall};
     };
     int failures = 0;
     for (const auto& alg : algos) {
@@ -165,7 +128,7 @@ static int run(int argc, char** argv) {
         double inv_teps = 0, total = 0;
         int failed = 0;
         for (vid_t root : roots) {
-            const double sec = timed_run(alg, root, parent.data(), nullptr);
+            const auto [sec, wall] = timed_run(alg, root, parent.data(), nullptr);
             Summary s;
             if (check) {
                 std::string err = validate(g, root, parent.data(), s);
@@ -189,14 +152,14 @@ static int run(int argc, char** argv) {
                 s.reached = r;
                 s.depth = -1;  // unknown without validation
             }
-            inv_teps += sec / s.edges;
+            inv_teps += sec / double(s.edges);
             total += sec;
             if (emit)
                 printf("%s\t%u\t%d\t%ld\t%lu\t%s\n", golden_key(spec, root).c_str(), s.reached, s.depth,
                        long(s.edges), (unsigned long)s.hash, alg.name);
             if (fcsv.is_open())
                 fcsv << tag << ',' << alg.name << ',' << kind_name(spec.kind) << ',' << spec.scale << ',' << spec.edgefactor << ','
-                     << t << ',' << root << ',' << sec << ',' << s.edges << ',' << s.reached << ',' << s.depth << '\n';
+                     << t << ',' << root << ',' << sec << ',' << s.edges << ',' << s.reached << ',' << s.depth << ',' << wall << '\n';
             if (flev.is_open()) {  // separate untimed run, so tracing never affects results
                 Trace tr;
                 timed_run(alg, root, parent.data(), &tr);

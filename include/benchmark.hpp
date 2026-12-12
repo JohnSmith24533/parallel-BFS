@@ -2,6 +2,8 @@
 // Validation, golden comparison and timing helpers.
 #include "bfs.hpp"
 #include <chrono>
+#include <fstream>
+#include <map>
 
 inline double now() {
     using namespace std::chrono;
@@ -20,3 +22,9 @@ struct Summary {
 // Graph500-style checks on a parent array. Returns "" if valid, else the reason.
 // The checks together prove depth(v) equals the true distance for every v.
 std::string validate(const CSR& g, vid_t root, const vid_t* parent, Summary& out);
+
+// Golden reference (golden/golden.tsv) and csv output, shared by both drivers.
+using GoldenMap = std::map<std::string, Summary>;
+std::string golden_key(const GraphSpec& s, vid_t root);
+GoldenMap load_golden(const std::string& path);
+std::ofstream open_csv(const std::string& path, const char* header);  // appends; writes the header once

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <new>
 #include <string>
@@ -58,6 +59,10 @@ struct GraphSpec {
 GraphKind parse_kind(const std::string& s);
 const char* kind_name(GraphKind k);
 
+// Edge i depends only on (spec, i), so any range can be generated anywhere: each MPI
+// rank produces its own slice and the union is identical to the full edge list.
+int64_t edge_count(const GraphSpec& spec);
+void generate_range(const GraphSpec& spec, int64_t first, int64_t last, Edge* out);
 EdgeList generate(const GraphSpec& spec);
 
 // Symmetric CSR: self loops and duplicate edges removed, neighbours sorted.
@@ -65,13 +70,18 @@ struct CSR {
     vid_t n = 0;
     Array<eid_t> off;  // n + 1
     Array<vid_t> adj;  // off[n]; every undirected edge is stored twice
+    uint64_t id = 0;   // unique per built graph, so a device copy can be cached
     eid_t nnz() const { return off[n]; }
     eid_t degree(vid_t v) const { return off[v + 1] - off[v]; }
 };
 
 CSR build_csr(const EdgeList& el);
+// Rows only for the sources that occur: arcs (u -> v) with u in [0, rows).
+// Used by MPI ranks, where rows are local indices and neighbours global ids.
+CSR build_csr_from_arcs(vid_t rows, const Edge* arcs, int64_t count);
 
 // Graph500 search-key sampling: distinct, non-isolated vertices.
+std::vector<vid_t> sample_roots(const GraphSpec& spec, int count, const std::function<bool(vid_t)>& has_edges);
 std::vector<vid_t> sample_roots(const CSR& g, const GraphSpec& spec, int count);
 
 inline uint64_t mix64(uint64_t x) {  // splitmix64 finaliser
