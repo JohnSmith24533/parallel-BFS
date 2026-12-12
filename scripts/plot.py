@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Summarise one results/<commit>/ directory: summary.csv and one figure per experiment.
+"""Tables and one figure per experiment, written to results/figures/.
 
-usage: scripts/plot.py results/<commit>
+usage: scripts/plot.py results/<commit>...
+An experiment present in several directories is taken from the last one given.
 Experiments whose CSV is missing are skipped and named.
 """
 import csv
@@ -14,7 +15,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-run = Path(sys.argv[1])
+RUNS = [Path(p) for p in sys.argv[1:]]
+run = Path(__file__).resolve().parent.parent / "results" / "figures"  # output
+run.mkdir(parents=True, exist_ok=True)
 ALGOS = ["serial", "omp", "local", "edge", "direction"]
 NAME = {"serial": "V0 serial", "omp": "V1 OpenMP", "local": "V2 thread-local",
         "edge": "V3 edge-centric", "direction": "V4 direction-opt"}
@@ -30,8 +33,14 @@ plt.rcParams.update({
 
 
 def load(exp, kind="benchmark"):
-    f = run / f"{exp}.{kind}.csv"
-    return list(csv.DictReader(open(f))) if f.exists() else []
+    for d in reversed(RUNS):
+        f = d / f"{exp}.{kind}.csv"
+        if f.exists(): return list(csv.DictReader(open(f)))
+    return []
+
+
+def experiments(kind):
+    return sorted({f.name.split(".")[0] for d in RUNS for f in d.glob(f"*.{kind}.csv")})
 
 
 # Harmonic-mean TEPS per configuration, with the Graph500 harmonic standard error.
@@ -197,7 +206,7 @@ def scheduling():
         ax.grid(axis="x", visible=False)
         ax.set_title(GRAPHS[g])
     axes[0].set_ylabel("GTEPS (harmonic mean)")
-    axes[0].legend(fontsize=10, loc="upper left", bbox_to_anchor=(0, -.14), ncol=3)
+    fig.legend(*axes[0].get_legend_handles_labels(), fontsize=11, loc="upper center", bbox_to_anchor=(.5, 0), ncol=3)
     fig.suptitle("OpenMP schedule, scale 22, 40 threads")
     save(fig, "T5_scheduling")
 
@@ -206,23 +215,158 @@ def summary():
     """One row per configuration; also prints load imbalance weighted by level time."""
     with open(run / "summary.csv", "w") as f:
         f.write("experiment,tag,algo,graph,scale,threads,roots,gteps,gteps_stderr,mean_ms\n")
-        for src in sorted(run.glob("*.benchmark.csv")):
-            exp = src.name.split(".")[0]
+        for exp in experiments("benchmark"):
             for k, v in points(exp).items():
                 f.write(",".join(map(str, (exp, *k, v.n))) + f",{v.gteps:.5g},{v.err:.2g},{v.ms:.5g}\n")
     with open(run / "imbalance.csv", "w") as f:
         f.write("experiment,tag,algo,graph,levels,edge_imbalance,time_imbalance\n")
-        for src in sorted(run.glob("*.levels.csv")):
+        for exp in experiments("levels"):
             g = defaultdict(list)
-            for r in csv.DictReader(open(src)):
+            for r in load(exp, "levels"):
                 g[r["tag"], r["algo"], r["graph"]].append([float(r[c]) for c in ("seconds", "edge_imbalance", "time_imbalance")])
             for k, rows in g.items():
                 a = np.array(rows)
                 w = np.average(a[:, 1:], axis=0, weights=a[:, 0])
-                f.write(",".join((src.name.split(".")[0], *k)) + f",{len(a)},{w[0]:.3f},{w[1]:.3f}\n")
+                f.write(",".join((exp, *k)) + f",{len(a)},{w[0]:.3f},{w[1]:.3f}\n")
+
+
+    with open(run / "mpi_summary.csv", "w") as f:
+        f.write("experiment,algo,scale,nodes,ranks,threads,roots,gteps,gteps_stderr,mean_ms,compute_ms,wait_ms,comm_ms,MiB_per_search\n")
+        for exp in experiments("mpi"):
+            b = breakdown(exp)
+            for k, v in mpi_points(exp).items():
+                f.write(",".join(map(str, (exp, *k, v.n))) + f",{v.gteps:.5g},{v.err:.2g},{v.ms:.5g},"
+                        + ",".join(f"{x:.4g}" for x in b[k]) + "\n")
+
+
+def mpi_key(r):
+    return r["algo"], int(r["scale"]), int(r["nodes"]), int(r["ranks"]), int(r["threads"])
+
+
+def mpi_points(exp):
+    g = defaultdict(list)
+    for r in load(exp, "mpi"): g[mpi_key(r)].append(r)
+    return {k: Point(v) for k, v in g.items()}
+
+
+def breakdown(exp):
+    """Mean ms per search in compute, wait, communication; and MiB sent per search."""
+    g = defaultdict(list)
+    for r in load(exp, "mpilevels"): g[mpi_key(r)].append(r)
+    return {k: [1e3 * sum(float(r[c]) for r in v) / len({r["root"] for r in v}) for c in ("compute", "wait", "comm")]
+            + [sum(int(r["bytes"]) for r in v) / len({r["root"] for r in v}) / 2**20] for k, v in g.items()}
+
+
+PHASE = {"compute": "#257de0", "wait": "#f47230", "communication": "#00b894"}
+
+
+def stacked(ax, labels, rows):
+    bottom = np.zeros(len(rows))
+    for i, (name, color) in enumerate(PHASE.items()):
+        v = np.array([r[i] for r in rows])
+        ax.bar(labels, v, .65, bottom=bottom, color=color, label=name, edgecolor="white", linewidth=1)
+        bottom += v
+    for i, b in enumerate(bottom):
+        ax.annotate(f"{b:.1f}", (i, b), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=10)
+    ax.grid(axis="x", visible=False)
+    ax.set_ylabel("ms per search (traced run)")
+
+
+def numa():
+    p = points("T1b")
+    if not p: return False
+    cases = [("20thr-1socket/mem-local", "20 threads, 1 socket\nlocal memory"),
+             ("20thr-1socket/mem-interleave", "20 threads, 1 socket\ninterleaved"),
+             ("20thr-1socket/mem-remote", "20 threads, 1 socket\nremote memory"),
+             ("20thr-2sockets/mem-interleave", "20 threads, 2 sockets\ninterleaved"),
+             ("40thr-2sockets/mem-interleave", "40 threads, 2 sockets\ninterleaved"),
+             ("40thr-2sockets/mem-firsttouch", "40 threads, 2 sockets\nfirst touch")]
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.6), sharey=True)
+    for ax, a in zip(axes, ("local", "edge", "direction")):
+        v = np.array([p[f"T1b/{c}", a, "kron", 22, 20 if c[0] == "2" else 40].gteps for c, _ in cases])
+        ax.barh([n for _, n in cases], v, color=COLOR[a], height=.65)
+        for i, x in enumerate(v):
+            ax.annotate(f"{x:.2f}", (x, i), xytext=(3, 0), textcoords="offset points", va="center", fontsize=10)
+        ax.set(title=NAME[a], xlabel="GTEPS")
+        ax.margins(x=.12)
+        ax.grid(axis="y", visible=False)
+    axes[0].invert_yaxis()
+    fig.suptitle("Thread and memory placement, Kronecker scale 22")
+    save(fig, "T1b_numa")
+
+
+def hybrid():
+    p, b = mpi_points("T6"), breakdown("T6")
+    if not p: return False
+    cfg = [(1, 40), (2, 20), (4, 10), (8, 5), (40, 1)]
+    names = [f"{r}×{t}" for r, t in cfg]
+    fig, axes = plt.subplots(2, 2, figsize=(13, 9))
+    for row, s in zip(axes, (22, 24)):
+        x = np.arange(len(cfg))
+        for k, (a, c, n) in enumerate((("mpi-td", COLOR["edge"], "top-down only"), ("mpi", COLOR["direction"], "direction-optimizing"))):
+            v = [p[a, s, 1, r, t].gteps for r, t in cfg]
+            row[0].bar(x + (k - .5) * .4, v, .37, color=c, label=n)
+            for i, y in enumerate(v):
+                row[0].annotate(f"{y:.1f}", (i + (k - .5) * .4, y), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=9)
+        row[0].set_xticks(x, names)
+        row[0].grid(axis="x", visible=False)
+        row[0].set(title=f"Throughput, scale {s}", ylabel="GTEPS", xlabel="MPI ranks × OpenMP threads")
+        stacked(row[1], names, [b["mpi", s, 1, r, t] for r, t in cfg])
+        row[1].set(title=f"Where the time goes (direction-optimizing), scale {s}", xlabel="MPI ranks × OpenMP threads")
+    axes[0][0].legend(fontsize=10)
+    axes[0][1].legend(fontsize=10)
+    fig.suptitle("MPI + OpenMP on the 40 cores of one node, Kronecker")
+    save(fig, "T6_hybrid")
+
+
+def two_nodes():
+    p, b = mpi_points("T7"), breakdown("T7")
+    if not p: return False
+    cases = [(24, 1), (24, 2), (25, 2)]
+    names = ["1 node\nscale 24", "2 nodes\nscale 24", "2 nodes\nscale 25"]
+    fig, axes = plt.subplots(2, 2, figsize=(12, 9))
+    for row, a, n in zip(axes, ("mpi", "mpi-td"), ("direction-optimizing", "top-down only")):
+        best = {c: max((k for k in p if k[0] == a and k[1:3] == c), key=lambda k: p[k].gteps) for c in cases}
+        bars(row[0], names, [p[best[c]].gteps for c in cases], COLOR["direction" if a == "mpi" else "edge"])
+        row[0].set(title=f"Throughput, {n}", ylabel="GTEPS")
+        stacked(row[1], names, [b[best[c]] for c in cases])
+        row[1].set_title(f"Where the time goes, {n}")
+    axes[0][1].legend(fontsize=10)
+    fig.suptitle("Two nodes over InfiniBand, best ranks × threads per case")
+    save(fig, "T7_two_nodes")
+
+
+def gpu():
+    p, c2, c4 = points("T8"), points("T2"), points("T4")
+    if not p or not c2 or not c4: return False
+    fig, (a, b) = plt.subplots(1, 2, figsize=(14, 5))
+    ss = [16, 18, 20, 22, 24]
+    a.plot(ss, [c2["T2", "edge", "kron", s, 40].gteps for s in ss], color=COLOR["edge"], marker="^", ls="--", label="CPU top-down (V3, 40 threads)")
+    a.plot(ss, [c2["T2", "direction", "kron", s, 40].gteps for s in ss], color=COLOR["direction"], marker="D", ls="--", label="CPU direction-opt (V4, 40 threads)")
+    a.plot(ss, [p["T8", "cuda-td", "kron", s, 40].gteps for s in ss], color=COLOR["edge"], marker="^", label="GPU top-down")
+    a.plot(ss, [p["T8", "cuda", "kron", s, 40].gteps for s in ss], color=COLOR["direction"], marker="D", label="GPU direction-opt (V5)")
+    a.set_yscale("log")
+    a.set_xticks(ss)
+    a.set(title="Kronecker, growing size", xlabel="scale", ylabel="GTEPS (device time for GPU)")
+    a.legend(fontsize=10)
+    x = np.arange(len(GRAPHS))
+    for k, (src, tag, alg, col, n) in enumerate(((c4, "T4", "serial", COLOR["serial"], "V0, 1 thread"), (c4, "T4", "direction", COLOR["direction"], "V4, 40 threads"),
+                                                 (p, "T8", "cuda", "#257de0", "V5, V100"))):
+        v = [src[tag, alg, g, 22, 1 if alg == "serial" else 40].gteps for g in GRAPHS]
+        b.bar(x + (k - 1) * .28, v, .26, color=col, label=n)
+        for i, y in enumerate(v):
+            b.annotate(f"{y:.2g}", (i + (k - 1) * .28, y), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=9)
+    b.set_yscale("log")
+    b.set_xticks(x, GRAPHS.values())
+    b.grid(axis="x", visible=False)
+    b.set(title="Topology, scale 22", ylabel="GTEPS")
+    b.legend(fontsize=10)
+    fig.suptitle("One Tesla V100 against two 20-core Xeon Gold 6230")
+    save(fig, "T8_gpu")
 
 
 summary()
 for label, fn in (("T1_s22", lambda: strong(22)), ("T1_s24", lambda: strong(24)), ("T2", size), ("T3", ablation),
-                  ("T3b", tuning), ("T4", topology), ("T5", scheduling)):
+                  ("T3b", tuning), ("T4", topology), ("T5", scheduling),
+                  ("T1b", numa), ("T6", hybrid), ("T7", two_nodes), ("T8", gpu)):
     if fn() is False: print("skipped", label, "(no data)")
