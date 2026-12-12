@@ -2,7 +2,8 @@
 #include <stdexcept>
 
 const std::vector<Algorithm> ALGORITHMS = {
-    {"serial", bfs_serial, false},
+    {"serial", bfs_serial, false},       // V0
+    {"omp", bfs_omp, true},              // V1
 };
 
 const Algorithm& find_algorithm(const std::string& name) {

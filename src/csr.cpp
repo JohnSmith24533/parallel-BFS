@@ -32,6 +32,9 @@ CSR build_csr(const EdgeList& el) {
     CSR g;
     g.n = n;
     g.off = Array<eid_t>(size_t(n) + 1);
+    // First touch with a static schedule: rows are spread evenly over NUMA nodes.
+#pragma omp parallel for schedule(static)
+    for (int64_t v = 0; v <= n; ++v) g.off[v] = 0;
 #pragma omp parallel for schedule(dynamic, 1024)
     for (int64_t v = 0; v < n; ++v) {
         vid_t *b = raw.data() + pos[v], *e = raw.data() + pos[v + 1];

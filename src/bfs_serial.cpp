@@ -2,7 +2,7 @@
 #include "benchmark.hpp"
 #include <algorithm>
 
-void bfs_serial(const CSR& g, vid_t root, vid_t* parent, Trace* trace) {
+void bfs_serial(const CSR& g, vid_t root, vid_t* parent, const Options&, Trace* trace) {
     std::fill_n(parent, g.n, NO_PARENT);
     static thread_local Array<vid_t> queue;  // reused across roots
     if (queue.size() < g.n) queue = Array<vid_t>(g.n);
@@ -27,7 +27,7 @@ void bfs_serial(const CSR& g, vid_t root, vid_t* parent, Trace* trace) {
             const double t1 = now();
             eid_t edges = 0;
             for (size_t i = first; i < last; ++i) edges += g.degree(queue[i]);
-            trace->push_back({level, vid_t(last - first), edges, t1 - t0});
+            trace->push_back({.level = level, .frontier = vid_t(last - first), .edges = edges, .seconds = t1 - t0});
         }
     }
 }

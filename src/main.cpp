@@ -20,7 +20,20 @@ static const char* USAGE =
     "  --dump PREFIX       write PREFIX.edges and PREFIX.roots for golden_ref.py, then exit\n"
     "  --info              print graph statistics, then exit\n"
     "  --list              print algorithm names, then exit\n"
-    "threads are set with OMP_NUM_THREADS\n";
+    "  --threads T         threads for the BFS (default OMP_NUM_THREADS, which is also used to build)\n"
+    "  --schedule KIND[,CHUNK]   static|dynamic|guided, for omp and local (default dynamic,64)\n"
+    "  --alpha A --beta B  direction switching (default 15, 18; alpha 0 = top-down only)\n"
+    "  --tag TEXT          label written to the csv files\n";
+
+static void parse_schedule(const std::string& s, Options& o) {
+    const size_t comma = s.find(',');
+    const std::string kind = s.substr(0, comma);
+    if (kind == "static") o.sched = omp_sched_static;
+    else if (kind == "dynamic") o.sched = omp_sched_dynamic;
+    else if (kind == "guided") o.sched = omp_sched_guided;
+    else throw std::invalid_argument("unknown schedule: " + s);
+    o.chunk = comma == std::string::npos ? 0 : std::stoi(s.substr(comma + 1));
+}
 
 using GoldenMap = std::map<std::string, Summary>;
 
@@ -77,7 +90,10 @@ static void print_info(const GraphSpec& s, const CSR& g) {
 static int run(int argc, char** argv) {
     GraphSpec spec;
     std::string algo = "serial", golden, csv, levels, dump;
-    int nroots = 64;
+    std::string tag = "-";
+    Options opt;
+    const int build_threads = omp_get_max_threads();
+    int nroots = 64, threads = build_threads;
     bool check = false, emit = false, info = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -97,6 +113,11 @@ static int run(int argc, char** argv) {
         else if (a == "--levels") levels = val();
         else if (a == "--dump") dump = val();
         else if (a == "--info") info = true;
+        else if (a == "--threads") threads = std::stoi(val());
+        else if (a == "--schedule") parse_schedule(val(), opt);
+        else if (a == "--alpha") opt.alpha = std::stod(val());
+        else if (a == "--beta") opt.beta = std::stod(val());
+        else if (a == "--tag") tag = val();
         else if (a == "--list") { for (auto& x : ALGORITHMS) puts(x.name); return 0; }
         else { fputs(USAGE, stderr); return 2; }
     }
@@ -123,21 +144,26 @@ static int run(int argc, char** argv) {
     GoldenMap gold;
     if (!golden.empty()) gold = load_golden(golden);
     std::ofstream fcsv, flev;
-    if (!csv.empty()) fcsv = open_csv(csv, "algo,graph,scale,edgefactor,threads,root,seconds,edges,reached,depth");
-    if (!levels.empty()) flev = open_csv(levels, "algo,graph,scale,threads,root,level,frontier,edges_examined,seconds");
+    if (!csv.empty()) fcsv = open_csv(csv, "tag,algo,graph,scale,edgefactor,threads,root,seconds,edges,reached,depth");
+    if (!levels.empty()) flev = open_csv(levels, "tag,algo,graph,scale,threads,root,level,direction,frontier,edges_examined,seconds,edge_imbalance,time_imbalance");
 
-    const int threads = omp_get_max_threads();
-    Array<vid_t> parent(g.n);
+    auto timed_run = [&](const Algorithm& a, vid_t root, vid_t* parent, Trace* tr) {
+        omp_set_num_threads(a.parallel ? threads : 1);
+        const double t0 = now();
+        a.run(g, root, parent, opt, tr);
+        const double sec = now() - t0;
+        omp_set_num_threads(build_threads);
+        return sec;
+    };
     int failures = 0;
     for (const auto& alg : algos) {
         const int t = alg.parallel ? threads : 1;
-        alg.run(g, roots.at(0), parent.data(), nullptr);  // warm-up: page faults, thread pool
+        Array<vid_t> parent(g.n);  // fresh, so each algorithm does its own first touch
+        timed_run(alg, roots.at(0), parent.data(), nullptr);  // warm-up: page faults, thread pool
         double inv_teps = 0, total = 0;
         int failed = 0;
         for (vid_t root : roots) {
-            const double t0 = now();
-            alg.run(g, root, parent.data(), nullptr);
-            const double sec = now() - t0;
+            const double sec = timed_run(alg, root, parent.data(), nullptr);
             Summary s;
             if (check) {
                 std::string err = validate(g, root, parent.data(), s);
@@ -167,14 +193,15 @@ static int run(int argc, char** argv) {
                 printf("%s\t%u\t%d\t%ld\t%lu\t%s\n", golden_key(spec, root).c_str(), s.reached, s.depth,
                        long(s.edges), (unsigned long)s.hash, alg.name);
             if (fcsv.is_open())
-                fcsv << alg.name << ',' << kind_name(spec.kind) << ',' << spec.scale << ',' << spec.edgefactor << ','
+                fcsv << tag << ',' << alg.name << ',' << kind_name(spec.kind) << ',' << spec.scale << ',' << spec.edgefactor << ','
                      << t << ',' << root << ',' << sec << ',' << s.edges << ',' << s.reached << ',' << s.depth << '\n';
             if (flev.is_open()) {  // separate untimed run, so tracing never affects results
                 Trace tr;
-                alg.run(g, root, parent.data(), &tr);
+                timed_run(alg, root, parent.data(), &tr);
                 for (const auto& l : tr)
-                    flev << alg.name << ',' << kind_name(spec.kind) << ',' << spec.scale << ',' << t << ',' << root << ','
-                         << l.level << ',' << l.frontier << ',' << l.edges << ',' << l.seconds << '\n';
+                    flev << tag << ',' << alg.name << ',' << kind_name(spec.kind) << ',' << spec.scale << ',' << t << ',' << root << ','
+                         << l.level << ',' << l.direction << ',' << l.frontier << ',' << l.edges << ',' << l.seconds << ','
+                         << l.edge_imbalance << ',' << l.time_imbalance << '\n';
             }
         }
         failures += failed;

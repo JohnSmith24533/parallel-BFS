@@ -36,7 +36,7 @@ static void known(const char* name, const CSR& g, vid_t root, const std::functio
     want.edges /= 2;
     for (const auto& a : ALGORITHMS) {
         std::vector<vid_t> p(g.n);
-        a.run(g, root, p.data(), nullptr);
+        a.run(g, root, p.data(), {}, nullptr);
         Summary got;
         const std::string err = validate(g, root, p.data(), got);
         expect(err.empty() && got == want, std::string(a.name) + " on " + name + (err.empty() ? "" : ": " + err));
@@ -73,7 +73,7 @@ int main() {
     const CSR g = make(GraphKind::Kron, 12);
     const vid_t root = sample_roots(g, GraphSpec{.scale = 12}, 1)[0];
     std::vector<vid_t> good(g.n);
-    bfs_serial(g, root, good.data(), nullptr);
+    bfs_serial(g, root, good.data(), {}, nullptr);
     std::vector<int> depth(g.n, -1);
     for (vid_t v = 0; v < g.n; ++v) {
         if (good[v] == NO_PARENT) continue;
