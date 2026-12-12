@@ -7,6 +7,10 @@ const std::vector<Algorithm> ALGORITHMS = {
     {"local", bfs_local, true},          // V2
     {"edge", bfs_edge, true},            // V3
     {"direction", bfs_direction, true},  // V4
+#ifdef WITH_CUDA
+    {"cuda-td", bfs_cuda_topdown, true, &cuda_seconds},  // V5 without bottom-up
+    {"cuda", bfs_cuda, true, &cuda_seconds},             // V5
+#endif
 };
 
 const Algorithm& find_algorithm(const std::string& name) {

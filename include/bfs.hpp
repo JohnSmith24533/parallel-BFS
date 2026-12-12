@@ -33,6 +33,7 @@ struct Algorithm {
     const char* name;
     BfsFn run;
     bool parallel;
+    const double* device_seconds = nullptr;  // if set, the kernel reports its own time here
 };
 extern const std::vector<Algorithm> ALGORITHMS;
 const Algorithm& find_algorithm(const std::string& name);
@@ -42,3 +43,8 @@ void bfs_omp(const CSR&, vid_t, vid_t*, const Options&, Trace*);        // V1
 void bfs_local(const CSR&, vid_t, vid_t*, const Options&, Trace*);      // V2
 void bfs_edge(const CSR&, vid_t, vid_t*, const Options&, Trace*);       // V3
 void bfs_direction(const CSR&, vid_t, vid_t*, const Options&, Trace*);  // V4
+// V5: V4 on one GPU. cuda_seconds excludes copying parent[] back to the host;
+// bfs_cuda_topdown never goes bottom-up and is the GPU counterpart of V3.
+void bfs_cuda(const CSR&, vid_t, vid_t*, const Options&, Trace*);
+void bfs_cuda_topdown(const CSR&, vid_t, vid_t*, const Options&, Trace*);
+extern double cuda_seconds;

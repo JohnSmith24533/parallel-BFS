@@ -1,5 +1,8 @@
 build/
 /bfs
+/bfs_cuda
+/bfs_mpi
+/test_validation_cuda
 /test_validation
 /results/*
 !/results/.gitkeep
