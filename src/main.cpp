@@ -149,6 +149,8 @@ static int run(int argc, char** argv) {
 
     auto timed_run = [&](const Algorithm& a, vid_t root, vid_t* parent, Trace* tr) {
         omp_set_num_threads(a.parallel ? threads : 1);
+#pragma omp parallel
+        { __asm__ volatile("" ::: "memory"); }  // resize the thread pool before the clock starts
         const double t0 = now();
         a.run(g, root, parent, opt, tr);
         const double sec = now() - t0;
