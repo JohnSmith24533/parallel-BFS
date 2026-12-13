@@ -1,6 +1,7 @@
 # make            CPU versions (V0-V4) and unit tests
 # make cuda       bfs_cuda: the same driver plus the GPU versions
 # make mpi        bfs_mpi: MPI + OpenMP version
+# make verify | verify-cuda | verify-mpi   correctness gates, run before any benchmark
 CXX      ?= g++
 CC       ?= gcc
 NVCC     ?= /opt/nvidia/cuda/bin/nvcc
@@ -55,7 +56,11 @@ golden: bfs
 	scripts/make_golden.sh
 verify: all
 	scripts/verify.sh
+verify-cuda: cuda
+	scripts/verify.sh cuda
+verify-mpi: mpi
+	scripts/verify_mpi.sh
 clean:
 	rm -rf build bfs test_validation bfs_cuda test_validation_cuda bfs_mpi
 
-.PHONY: all cuda mpi golden verify clean
+.PHONY: all cuda mpi golden verify verify-cuda verify-mpi clean
