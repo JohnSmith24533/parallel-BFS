@@ -38,27 +38,27 @@ parent 可能有多種正確答案，所以 golden 比對的是深度、到達�
 
 ## 重現實驗
 
-先 commit，再送出。每個實驗是一個獨占整台機器的 Slurm job：
+先 commit，再送出。所有實驗都在 `scripts/bench.sh`，每個是一個獨占整台機器的 Slurm job：
 
 ```sh
-scripts/submit.sh T1b T6          # 結果寫入 results/<commit>/
-RUN=2 scripts/submit.sh T1b       # 重跑，結果寫入 results/<commit>-r2/
+scripts/bench.sh T1b T6          # 結果寫入 results/<commit>/
+RUN=2 scripts/bench.sh T1b       # 重跑，結果寫入 results/<commit>-r2/
 python3 scripts/plot.py results/<commit> results/<commit>-r2
 ```
 
-| 實驗 | 腳本 | 目的 |
-|---|---|---|
-| T0 | `large_validation.sh` | 在 scale 22、24 檢查 BFS 樹規則 |
-| T1_s22、T1_s24 | `strong_scaling.sh` | 1–80 threads 的 strong scaling |
-| T1b | `numa.sh` | 執行緒與記憶體放在哪個 socket 的影響 |
-| T2 | `size_scaling.sh` | scale 16–24 |
-| T3 | `ablation.sh` | 每項改動各自的貢獻 |
-| T3b | `direction_tuning.sh` | V4 切換門檻 α、β |
-| T4 | `topology.sh` | Kronecker、ER、grid、star |
-| T5 | `scheduling.sh` | OpenMP 排程與按邊分工 |
-| T6 | `hybrid.sh` | 單一 node 的 ranks × threads |
-| T7 | `two_nodes.sh` | 2 nodes 的 strong 與 weak scaling |
-| T8 | `gpu.sh` | 一張 V100 |
+| 實驗 | 目的 |
+|---|---|
+| T0 | 在 scale 22、24 檢查 BFS 樹規則 |
+| T1_s22、T1_s24 | 1–80 threads 的 strong scaling |
+| T1b | 執行緒與記憶體放在哪個 socket 的影響 |
+| T2 | scale 16–24 |
+| T3 | 每項改動各自的貢獻 |
+| T3b | V4 切換門檻 α、β |
+| T4 | Kronecker、ER、grid、star |
+| T5 | OpenMP 排程與按邊分工 |
+| T6 | 單一 node 的 ranks × threads |
+| T7 | 2 nodes 的 strong 與 weak scaling |
+| T8 | 一張 V100 |
 
 同一實驗若出現在多個資料夾，`plot.py` 會視為重跑，輸出平均與最小–最大值。
 圖和彙整表寫在 `results/figures/`，只有 CSV 彙整表進 git。目前的表由下列指令產生：
