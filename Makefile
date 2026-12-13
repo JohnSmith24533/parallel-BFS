@@ -53,13 +53,13 @@ build:
 	mkdir -p $@
 
 golden: bfs
-	scripts/make_golden.sh
+	python3 tests/golden_ref.py
 verify: all
-	scripts/verify.sh
+	scripts/verify.sh cpu
 verify-cuda: cuda
 	scripts/verify.sh cuda
 verify-mpi: mpi
-	scripts/verify_mpi.sh
+	scripts/verify.sh mpi
 clean:
 	rm -rf build bfs test_validation bfs_cuda test_validation_cuda bfs_mpi
 
