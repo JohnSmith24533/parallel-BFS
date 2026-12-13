@@ -27,4 +27,6 @@ std::string validate(const CSR& g, vid_t root, const vid_t* parent, Summary& out
 using GoldenMap = std::map<std::string, Summary>;
 std::string golden_key(const GraphSpec& s, vid_t root);
 GoldenMap load_golden(const std::string& path);
+// Returns "" if s equals the golden row for this graph and root, else the reason.
+std::string check_golden(const GoldenMap& golden, const GraphSpec& g, vid_t root, const Summary& s);
 std::ofstream open_csv(const std::string& path, const char* header);  // appends; writes the header once

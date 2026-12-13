@@ -25,6 +25,12 @@ GoldenMap load_golden(const std::string& path) {
     return m;
 }
 
+std::string check_golden(const GoldenMap& golden, const GraphSpec& g, vid_t root, const Summary& s) {
+    const auto it = golden.find(golden_key(g, root));
+    if (it == golden.end()) return "no golden entry";
+    return it->second == s ? "" : "differs from golden reference";
+}
+
 std::ofstream open_csv(const std::string& path, const char* header) {
     const bool fresh = !std::ifstream(path).good();
     std::ofstream f(path, std::ios::app);

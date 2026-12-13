@@ -132,11 +132,7 @@ static int run(int argc, char** argv) {
             Summary s;
             if (check) {
                 std::string err = validate(g, root, parent.data(), s);
-                if (err.empty() && !golden.empty()) {
-                    const auto it = gold.find(golden_key(spec, root));
-                    if (it == gold.end()) err = "no golden entry";
-                    else if (!(it->second == s)) err = "differs from golden reference";
-                }
+                if (err.empty() && !golden.empty()) err = check_golden(gold, spec, root, s);
                 if (!err.empty()) {
                     ++failed;
                     fprintf(stderr, "FAIL %s %s scale=%d root=%u: %s\n", alg.name, kind_name(spec.kind),

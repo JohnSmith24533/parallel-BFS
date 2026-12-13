@@ -89,11 +89,7 @@ static int run(int argc, char** argv, int rank, int ranks) {
                 Summary s;
                 std::string err = validate(whole, root, all.data(), s);
                 if (err.empty() && (s.edges != sum[0] / 2 || s.reached != sum[1])) err = "distributed totals are wrong";
-                if (err.empty() && !golden.empty()) {
-                    const auto it = gold.find(golden_key(spec, root));
-                    if (it == gold.end()) err = "no golden entry";
-                    else if (!(it->second == s)) err = "differs from golden reference";
-                }
+                if (err.empty() && !golden.empty()) err = check_golden(gold, spec, root, s);
                 depth = s.depth;
                 bad = !err.empty();
                 if (bad) fprintf(stderr, "FAIL %s %s scale=%d root=%u: %s\n", algo, kind_name(spec.kind), spec.scale, root, err.c_str());
