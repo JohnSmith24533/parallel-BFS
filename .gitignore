@@ -4,5 +4,7 @@ build/
 /bfs_mpi
 /test_validation_cuda
 /test_validation
+# Raw results stay out of git; the summary tables written by plot.py are tracked.
 /results/*
-!/results/.gitkeep
+!/results/figures/
+/results/figures/*.png
