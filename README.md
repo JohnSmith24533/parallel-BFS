@@ -67,6 +67,10 @@ python3 scripts/plot.py results/<commit> results/<commit>-r2
 python3 scripts/plot.py results/1c5e28a results/f00f8d3 results/f00f8d3-numa{1,2,3}
 ```
 
+## 報告
+
+`report/slides.pdf` 是簡報，`report/notes.md` 是每頁講稿。
+
 ## 注意事項
 
 - `seconds` 是 BFS 時間；V5 的 `seconds` 只含 GPU 內的時間，`wall_seconds` 才包含把 parent 複製回主記憶體。
