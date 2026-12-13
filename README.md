@@ -67,9 +67,6 @@ python3 scripts/plot.py results/<commit> results/<commit>-r2
 python3 scripts/plot.py results/1c5e28a results/f00f8d3 results/f00f8d3-numa{1,2,3}
 ```
 
-## 報告
-
-`report/slides.pdf` 是簡報，`report/notes.md` 是每頁講稿。
 
 ## 注意事項
 
