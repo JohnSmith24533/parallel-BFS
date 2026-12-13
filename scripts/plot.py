@@ -2,7 +2,9 @@
 """Tables and one figure per experiment, written to results/figures/.
 
 usage: scripts/plot.py results/<commit>...
-An experiment present in several directories is taken from the last one given.
+An experiment present in several directories was repeated: throughput is the mean over
+those runs, with the range. So give only directories that measured the same code.
+Per-level traces are diagnostic and come from the last directory.
 Experiments whose CSV is missing are skipped and named.
 """
 import csv
@@ -32,32 +34,49 @@ plt.rcParams.update({
     "savefig.bbox": "tight"})
 
 
-def load(exp, kind="benchmark"):
-    for d in reversed(RUNS):
-        f = d / f"{exp}.{kind}.csv"
-        if f.exists(): return list(csv.DictReader(open(f)))
-    return []
+def load_runs(exp, kind):
+    """Rows of every directory that holds this experiment, one list per directory."""
+    files = [d / f"{exp}.{kind}.csv" for d in RUNS]
+    return [list(csv.DictReader(open(f))) for f in files if f.exists()]
+
+
+def load(exp, kind):
+    return (load_runs(exp, kind) or [[]])[-1]
 
 
 def experiments(kind):
     return sorted({f.name.split(".")[0] for d in RUNS for f in d.glob(f"*.{kind}.csv")})
 
 
-# Harmonic-mean TEPS per configuration, with the Graph500 harmonic standard error.
+# One configuration: harmonic-mean TEPS over the roots of each run, then the mean and
+# range over runs. err is the Graph500 harmonic standard error within a run.
 class Point:
-    def __init__(self, rows):
-        inv = np.array([float(r["seconds"]) / float(r["edges"]) for r in rows])
-        self.n = len(inv)
-        self.gteps = 1 / inv.mean() / 1e9
-        self.err = inv.std(ddof=1) / inv.mean() ** 2 / np.sqrt(self.n - 1) / 1e9 if self.n > 1 else 0
-        self.ms = 1e3 * np.mean([float(r["seconds"]) for r in rows])
+    def __init__(self, runs):
+        inv = [np.array([float(r["seconds"]) / float(r["edges"]) for r in rows]) for rows in runs]
+        g = [1 / x.mean() / 1e9 for x in inv]
+        self.n, self.runs = len(inv[0]), len(runs)
+        self.gteps, self.lo, self.hi = np.mean(g), min(g), max(g)
+        self.err = np.mean([x.std(ddof=1) / x.mean() ** 2 / np.sqrt(len(x) - 1) / 1e9 if len(x) > 1 else 0 for x in inv])
+        self.ms = 1e3 * np.mean([np.mean([float(r["seconds"]) for r in rows]) for rows in runs])
+
+    def csv(self):
+        return f"{self.n},{self.runs},{self.gteps:.5g},{self.lo:.5g},{self.hi:.5g},{self.err:.2g},{self.ms:.5g}"
+
+
+POINT_COLUMNS = "roots,runs,gteps,gteps_min,gteps_max,gteps_stderr,mean_ms"
+
+
+def group(exp, kind, key):
+    g = defaultdict(list)
+    for rows in load_runs(exp, kind):
+        one = defaultdict(list)
+        for r in rows: one[key(r)].append(r)
+        for k, v in one.items(): g[k].append(v)
+    return {k: Point(v) for k, v in g.items()}
 
 
 def points(exp):
-    g = defaultdict(list)
-    for r in load(exp):
-        g[r["tag"], r["algo"], r["graph"], int(r["scale"]), int(r["threads"])].append(r)
-    return {k: Point(v) for k, v in g.items()}
+    return group(exp, "benchmark", lambda r: (r["tag"], r["algo"], r["graph"], int(r["scale"]), int(r["threads"])))
 
 
 def save(fig, name):
@@ -214,10 +233,10 @@ def scheduling():
 def summary():
     """One row per configuration; also prints load imbalance weighted by level time."""
     with open(run / "summary.csv", "w") as f:
-        f.write("experiment,tag,algo,graph,scale,threads,roots,gteps,gteps_stderr,mean_ms\n")
+        f.write("experiment,tag,algo,graph,scale,threads," + POINT_COLUMNS + "\n")
         for exp in experiments("benchmark"):
             for k, v in points(exp).items():
-                f.write(",".join(map(str, (exp, *k, v.n))) + f",{v.gteps:.5g},{v.err:.2g},{v.ms:.5g}\n")
+                f.write(",".join(map(str, (exp, *k, v.csv()))) + "\n")
     with open(run / "imbalance.csv", "w") as f:
         f.write("experiment,tag,algo,graph,levels,edge_imbalance,time_imbalance\n")
         for exp in experiments("levels"):
@@ -231,11 +250,11 @@ def summary():
 
 
     with open(run / "mpi_summary.csv", "w") as f:
-        f.write("experiment,algo,scale,nodes,ranks,threads,roots,gteps,gteps_stderr,mean_ms,compute_ms,wait_ms,comm_ms,MiB_per_search\n")
+        f.write("experiment,algo,scale,nodes,ranks,threads," + POINT_COLUMNS + ",compute_ms,wait_ms,comm_ms,MiB_per_search\n")
         for exp in experiments("mpi"):
             b = breakdown(exp)
             for k, v in mpi_points(exp).items():
-                f.write(",".join(map(str, (exp, *k, v.n))) + f",{v.gteps:.5g},{v.err:.2g},{v.ms:.5g},"
+                f.write(",".join(map(str, (exp, *k, v.csv()))) + ","
                         + ",".join(f"{x:.4g}" for x in b[k]) + "\n")
 
 
@@ -244,9 +263,7 @@ def mpi_key(r):
 
 
 def mpi_points(exp):
-    g = defaultdict(list)
-    for r in load(exp, "mpi"): g[mpi_key(r)].append(r)
-    return {k: Point(v) for k, v in g.items()}
+    return group(exp, "mpi", mpi_key)
 
 
 def breakdown(exp):
@@ -283,15 +300,16 @@ def numa():
              ("40thr-2sockets/mem-firsttouch", "40 threads, 2 sockets\nfirst touch")]
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.6), sharey=True)
     for ax, a in zip(axes, ("local", "edge", "direction")):
-        v = np.array([p[f"T1b/{c}", a, "kron", 22, 20 if c[0] == "2" else 40].gteps for c, _ in cases])
-        ax.barh([n for _, n in cases], v, color=COLOR[a], height=.65)
+        v = [p[f"T1b/{c}", a, "kron", 22, 20 if c[0] == "2" else 40] for c, _ in cases]
+        ax.barh([n for _, n in cases], [x.gteps for x in v], color=COLOR[a], height=.65)
         for i, x in enumerate(v):
-            ax.annotate(f"{x:.2f}", (x, i), xytext=(3, 0), textcoords="offset points", va="center", fontsize=10)
+            ax.plot([x.lo, x.hi], [i, i], color="#999999", lw=2)
+            ax.annotate(f"{x.gteps:.2f}", (x.hi, i), xytext=(3, 0), textcoords="offset points", va="center", fontsize=10)
         ax.set(title=NAME[a], xlabel="GTEPS")
         ax.margins(x=.12)
         ax.grid(axis="y", visible=False)
     axes[0].invert_yaxis()
-    fig.suptitle("Thread and memory placement, Kronecker scale 22")
+    fig.suptitle(f"Thread and memory placement, Kronecker scale 22 (mean and range of {v[0].runs} runs)")
     save(fig, "T1b_numa")
 
 
